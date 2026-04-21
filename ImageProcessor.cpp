@@ -125,47 +125,18 @@ void ImageProcessor::MergeOverSegmentedRegions()
     }
     
     cv::Mat markers = m_markers.clone();
-    int maxLabel = 0;
-    std::vector<RegionStats> regionStats;
-    std::set<std::pair<int, int>> adjacentRegions;
+    int rows = markers.rows;
+    int cols = markers.cols;
     
-    for (int i = 0; i < markers.rows; i++)
+    int maxLabel = 0;
+    for (int i = 0; i < rows; i++)
     {
-        for (int j = 0; j < markers.cols; j++)
+        for (int j = 0; j < cols; j++)
         {
             int label = markers.at<int>(i, j);
-            
             if (label > maxLabel)
             {
                 maxLabel = label;
-                regionStats.resize(maxLabel + 1);
-            }
-            
-            if (label > 0)
-            {
-                uchar grayValue = m_grayImage.at<uchar>(i, j);
-                regionStats[label].sumGray += grayValue;
-                regionStats[label].pixelCount++;
-            }
-            
-            if (i > 0 && j > 0 && i < markers.rows - 1 && j < markers.cols - 1 && label > 0)
-            {
-                int neighbors[4] = 
-                {
-                    markers.at<int>(i-1, j),
-                    markers.at<int>(i, j-1)
-                };
-                
-                for (int k = 0; k < 2; k++)
-                {
-                    int neighbor = neighbors[k];
-                    if (neighbor > 0 && neighbor != label)
-                    {
-                        int a = std::min(label, neighbor);
-                        int b = std::max(label, neighbor);
-                        adjacentRegions.insert({a, b});
-                    }
-                }
             }
         }
     }
@@ -173,6 +144,53 @@ void ImageProcessor::MergeOverSegmentedRegions()
     if (maxLabel <= 1)
     {
         return;
+    }
+    
+    std::vector<RegionStats> regionStats(maxLabel + 1);
+    for (int i = 0; i < rows; i++)
+    {
+        for (int j = 0; j < cols; j++)
+        {
+            int label = markers.at<int>(i, j);
+            if (label > 0)
+            {
+                uchar grayValue = m_grayImage.at<uchar>(i, j);
+                regionStats[label].sumGray += grayValue;
+                regionStats[label].pixelCount++;
+            }
+        }
+    }
+    
+    std::set<std::pair<int, int>> adjacentRegions;
+    for (int i = 0; i < rows; i++)
+    {
+        for (int j = 0; j < cols; j++)
+        {
+            int label = markers.at<int>(i, j);
+            if (label <= 0) continue;
+            
+            if (j + 1 < cols)
+            {
+                int rightNeighbor = markers.at<int>(i, j + 1);
+                if (rightNeighbor > 0 && rightNeighbor != label)
+                {
+                    int a = std::min(label, rightNeighbor);
+                    int b = std::max(label, rightNeighbor);
+                    adjacentRegions.insert({a, b});
+                }
+            }
+            
+            if (i + 1 < rows)
+            {
+                int downNeighbor = markers.at<int>(i + 1, j);
+                if (downNeighbor > 0 && downNeighbor != label)
+                {
+                    int a = std::min(label, downNeighbor);
+                    int b = std::max(label, downNeighbor);
+                    adjacentRegions.insert({a, b});
+                }
+            }
+        }
     }
     
     std::vector<int> parent(maxLabel + 1);
