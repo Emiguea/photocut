@@ -36,6 +36,7 @@ END_MESSAGE_MAP()
 CPhotoCutDlg::CPhotoCutDlg(CWnd* pParent)
     : CDialogEx(IDD_PHOTOCUT_DIALOG, pParent)
     , m_imageLoaded(false)
+    , m_isUpdatingUI(false)
 {
     m_hIcon = AfxGetApp()->LoadStandardIcon(IDI_WINLOGO);
 }
@@ -254,6 +255,14 @@ void CPhotoCutDlg::OnBnClickedBtnCompare()
 
 void CPhotoCutDlg::OnHScroll(UINT nSBCode, UINT nPos, CScrollBar* pScrollBar)
 {
+    if (m_isUpdatingUI)
+    {
+        CDialogEx::OnHScroll(nSBCode, nPos, pScrollBar);
+        return;
+    }
+    
+    m_isUpdatingUI = true;
+    
     CSliderCtrl* pSlider = (CSliderCtrl*)pScrollBar;
     
     if (pSlider == &m_sliderGaussian)
@@ -277,11 +286,18 @@ void CPhotoCutDlg::OnHScroll(UINT nSBCode, UINT nPos, CScrollBar* pScrollBar)
     
     UpdateParameterValues();
     
+    m_isUpdatingUI = false;
+    
     CDialogEx::OnHScroll(nSBCode, nPos, pScrollBar);
 }
 
 void CPhotoCutDlg::OnEnChangeEditGaussian()
 {
+    if (m_isUpdatingUI)
+    {
+        return;
+    }
+    
     CString str;
     m_editGaussian.GetWindowText(str);
     int value = _ttoi(str);
@@ -292,34 +308,51 @@ void CPhotoCutDlg::OnEnChangeEditGaussian()
         {
             value++;
         }
+        
+        m_isUpdatingUI = true;
         m_imageProcessor.SetGaussianKernelSize(value);
         m_sliderGaussian.SetPos(value);
+        m_isUpdatingUI = false;
     }
 }
 
 void CPhotoCutDlg::OnEnChangeEditMarker()
 {
+    if (m_isUpdatingUI)
+    {
+        return;
+    }
+    
     CString str;
     m_editMarker.GetWindowText(str);
     int value = _ttoi(str);
     
     if (value >= 10 && value <= 200)
     {
+        m_isUpdatingUI = true;
         m_imageProcessor.SetMarkerThreshold(value);
         m_sliderMarker.SetPos(value);
+        m_isUpdatingUI = false;
     }
 }
 
 void CPhotoCutDlg::OnEnChangeEditMerge()
 {
+    if (m_isUpdatingUI)
+    {
+        return;
+    }
+    
     CString str;
     m_editMerge.GetWindowText(str);
     double value = _ttof(str);
     
     if (value >= 5.0 && value <= 100.0)
     {
+        m_isUpdatingUI = true;
         m_imageProcessor.SetMergeThreshold(value);
         m_sliderMerge.SetPos((int)value);
+        m_isUpdatingUI = false;
     }
 }
 

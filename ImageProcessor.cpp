@@ -109,6 +109,14 @@ void ImageProcessor::WatershedSegmentation()
     m_segmentedImage = CreateColoredMarkers(markers32S);
 }
 
+struct RegionStats
+{
+    double sumGray;
+    int pixelCount;
+    
+    RegionStats() : sumGray(0.0), pixelCount(0) {}
+};
+
 void ImageProcessor::MergeOverSegmentedRegions()
 {
     if (m_markers.empty() || m_markers.type() != CV_32S)
@@ -118,17 +126,53 @@ void ImageProcessor::MergeOverSegmentedRegions()
     
     cv::Mat markers = m_markers.clone();
     int maxLabel = 0;
+    std::vector<RegionStats> regionStats;
+    std::set<std::pair<int, int>> adjacentRegions;
     
     for (int i = 0; i < markers.rows; i++)
     {
         for (int j = 0; j < markers.cols; j++)
         {
             int label = markers.at<int>(i, j);
+            
             if (label > maxLabel)
             {
                 maxLabel = label;
+                regionStats.resize(maxLabel + 1);
+            }
+            
+            if (label > 0)
+            {
+                uchar grayValue = m_grayImage.at<uchar>(i, j);
+                regionStats[label].sumGray += grayValue;
+                regionStats[label].pixelCount++;
+            }
+            
+            if (i > 0 && j > 0 && i < markers.rows - 1 && j < markers.cols - 1 && label > 0)
+            {
+                int neighbors[4] = 
+                {
+                    markers.at<int>(i-1, j),
+                    markers.at<int>(i, j-1)
+                };
+                
+                for (int k = 0; k < 2; k++)
+                {
+                    int neighbor = neighbors[k];
+                    if (neighbor > 0 && neighbor != label)
+                    {
+                        int a = std::min(label, neighbor);
+                        int b = std::max(label, neighbor);
+                        adjacentRegions.insert({a, b});
+                    }
+                }
             }
         }
+    }
+    
+    if (maxLabel <= 1)
+    {
+        return;
     }
     
     std::vector<int> parent(maxLabel + 1);
@@ -153,39 +197,16 @@ void ImageProcessor::MergeOverSegmentedRegions()
         y = find(y);
         if (x != y)
         {
-            parent[std::max(x, y)] = std::min(x, y);
-        }
-    };
-    
-    std::set<std::pair<int, int>> adjacentRegions;
-    
-    for (int i = 1; i < markers.rows - 1; i++)
-    {
-        for (int j = 1; j < markers.cols - 1; j++)
-        {
-            int current = markers.at<int>(i, j);
-            if (current <= 0) continue;
+            if (x > y) std::swap(x, y);
+            parent[y] = x;
             
-            int neighbors[4] = 
+            if (x < (int)regionStats.size() && y < (int)regionStats.size())
             {
-                markers.at<int>(i-1, j),
-                markers.at<int>(i+1, j),
-                markers.at<int>(i, j-1),
-                markers.at<int>(i, j+1)
-            };
-            
-            for (int k = 0; k < 4; k++)
-            {
-                int neighbor = neighbors[k];
-                if (neighbor > 0 && neighbor != current)
-                {
-                    int a = std::min(current, neighbor);
-                    int b = std::max(current, neighbor);
-                    adjacentRegions.insert({a, b});
-                }
+                regionStats[x].sumGray += regionStats[y].sumGray;
+                regionStats[x].pixelCount += regionStats[y].pixelCount;
             }
         }
-    }
+    };
     
     for (const auto& pair : adjacentRegions)
     {
@@ -194,7 +215,22 @@ void ImageProcessor::MergeOverSegmentedRegions()
         
         if (region1 == region2) continue;
         
-        double similarity = ComputeRegionSimilarity(region1, region2, markers, m_grayImage);
+        if (region1 >= (int)regionStats.size() || region2 >= (int)regionStats.size())
+        {
+            continue;
+        }
+        
+        const RegionStats& stats1 = regionStats[region1];
+        const RegionStats& stats2 = regionStats[region2];
+        
+        if (stats1.pixelCount == 0 || stats2.pixelCount == 0)
+        {
+            continue;
+        }
+        
+        double mean1 = stats1.sumGray / stats1.pixelCount;
+        double mean2 = stats2.sumGray / stats2.pixelCount;
+        double similarity = std::abs(mean1 - mean2);
         
         if (similarity < m_mergeThreshold)
         {
@@ -208,7 +244,7 @@ void ImageProcessor::MergeOverSegmentedRegions()
         for (int j = 0; j < markers.cols; j++)
         {
             int label = markers.at<int>(i, j);
-            if (label > 0)
+            if (label > 0 && label <= maxLabel)
             {
                 mergedMarkers.at<int>(i, j) = find(label);
             }
@@ -216,40 +252,6 @@ void ImageProcessor::MergeOverSegmentedRegions()
     }
     
     m_markers = mergedMarkers.clone();
-}
-
-double ImageProcessor::ComputeRegionSimilarity(int region1, int region2, const cv::Mat& markers, const cv::Mat& grayImage)
-{
-    double mean1 = 0.0, mean2 = 0.0;
-    int count1 = 0, count2 = 0;
-    
-    for (int i = 0; i < markers.rows; i++)
-    {
-        for (int j = 0; j < markers.cols; j++)
-        {
-            int label = markers.at<int>(i, j);
-            if (label == region1)
-            {
-                mean1 += grayImage.at<uchar>(i, j);
-                count1++;
-            }
-            else if (label == region2)
-            {
-                mean2 += grayImage.at<uchar>(i, j);
-                count2++;
-            }
-        }
-    }
-    
-    if (count1 == 0 || count2 == 0)
-    {
-        return 255.0;
-    }
-    
-    mean1 /= count1;
-    mean2 /= count2;
-    
-    return std::abs(mean1 - mean2);
 }
 
 void ImageProcessor::ColorizeSegmentation()

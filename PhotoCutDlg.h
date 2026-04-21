@@ -47,6 +47,7 @@ private:
     CBitmap m_bmpFinal;
 
     bool m_imageLoaded;
+    bool m_isUpdatingUI;
 
     void UpdateParameterValues();
     void DisplayImage(const cv::Mat& image, CStatic& pictureControl, CBitmap& bitmap);

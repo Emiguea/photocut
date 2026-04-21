@@ -47,5 +47,4 @@ private:
     void MergeOverSegmentedRegions();
     void ColorizeSegmentation();
     cv::Mat CreateColoredMarkers(const cv::Mat& markers);
-    double ComputeRegionSimilarity(int region1, int region2, const cv::Mat& markers, const cv::Mat& grayImage);
 };
