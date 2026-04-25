@@ -85,79 +85,90 @@ void ImageProcessor::AnisotropicDiffusionFilter()
     cv::Mat grayFloat;
     m_grayImage.convertTo(grayFloat, CV_32F);
     
-    cv::Mat current = grayFloat.clone();
-    cv::Mat next = current.clone();
+    int rows = grayFloat.rows;
+    int cols = grayFloat.cols;
     
-    for (int iter = 0; iter < m_anisotropicDiffusionIterations; iter++)
+    cv::Mat paddedImage;
+    cv::copyMakeBorder(grayFloat, paddedImage, 1, 1, 1, 1, cv::BORDER_REFLECT);
+    
+    cv::Mat current(rows, cols, CV_32F);
+    cv::Mat next(rows, cols, CV_32F);
+    
+    grayFloat.copyTo(current);
+    
+    const float kappa = static_cast<float>(m_anisotropicDiffusionKappa);
+    const float kappa2 = kappa * kappa;
+    const float gamma = std::min(static_cast<float>(m_anisotropicDiffusionGamma), 0.25f);
+    const int iterations = m_anisotropicDiffusionIterations;
+    
+    const int lutSize = 512;
+    std::vector<float> diffusionLUT(lutSize);
+    
+    for (int i = 0; i < lutSize; i++)
     {
-        cv::Mat gradN, gradS, gradE, gradW;
-        cv::Mat cN, cS, cE, cW;
-        
-        int rows = current.rows;
-        int cols = current.cols;
-        
-        gradN.create(rows, cols, CV_32F);
-        gradS.create(rows, cols, CV_32F);
-        gradE.create(rows, cols, CV_32F);
-        gradW.create(rows, cols, CV_32F);
-        
-        cN.create(rows, cols, CV_32F);
-        cS.create(rows, cols, CV_32F);
-        cE.create(rows, cols, CV_32F);
-        cW.create(rows, cols, CV_32F);
+        float grad = static_cast<float>(i);
+        diffusionLUT[i] = std::exp(-(grad * grad) / kappa2);
+    }
+    
+    const float minValue = 0.0f;
+    const float maxValue = 255.0f;
+    
+    for (int iter = 0; iter < iterations; iter++)
+    {
+        float* nextRow = next.ptr<float>(0);
         
         for (int i = 0; i < rows; i++)
         {
+            const float* paddedPrevRow = paddedImage.ptr<float>(i);
+            const float* paddedCurrRow = paddedImage.ptr<float>(i + 1);
+            const float* paddedNextRow = paddedImage.ptr<float>(i + 2);
+            
             for (int j = 0; j < cols; j++)
             {
-                float center = current.at<float>(i, j);
+                float center = paddedCurrRow[j + 1];
                 
-                float north = (i > 0) ? current.at<float>(i - 1, j) : center;
-                float south = (i < rows - 1) ? current.at<float>(i + 1, j) : center;
-                float east = (j < cols - 1) ? current.at<float>(i, j + 1) : center;
-                float west = (j > 0) ? current.at<float>(i, j - 1) : center;
+                float north = paddedPrevRow[j + 1];
+                float south = paddedNextRow[j + 1];
+                float east = paddedCurrRow[j + 2];
+                float west = paddedCurrRow[j];
                 
-                gradN.at<float>(i, j) = north - center;
-                gradS.at<float>(i, j) = south - center;
-                gradE.at<float>(i, j) = east - center;
-                gradW.at<float>(i, j) = west - center;
-            }
-        }
-        
-        double kappa2 = m_anisotropicDiffusionKappa * m_anisotropicDiffusionKappa;
-        
-        for (int i = 0; i < rows; i++)
-        {
-            for (int j = 0; j < cols; j++)
-            {
-                float gN = std::abs(gradN.at<float>(i, j));
-                float gS = std::abs(gradS.at<float>(i, j));
-                float gE = std::abs(gradE.at<float>(i, j));
-                float gW = std::abs(gradW.at<float>(i, j));
+                float gradN = north - center;
+                float gradS = south - center;
+                float gradE = east - center;
+                float gradW = west - center;
                 
-                cN.at<float>(i, j) = std::exp(-(gN * gN) / kappa2);
-                cS.at<float>(i, j) = std::exp(-(gS * gS) / kappa2);
-                cE.at<float>(i, j) = std::exp(-(gE * gE) / kappa2);
-                cW.at<float>(i, j) = std::exp(-(gW * gW) / kappa2);
-            }
-        }
-        
-        for (int i = 0; i < rows; i++)
-        {
-            for (int j = 0; j < cols; j++)
-            {
-                float delta = m_anisotropicDiffusionGamma * (
-                    cN.at<float>(i, j) * gradN.at<float>(i, j) +
-                    cS.at<float>(i, j) * gradS.at<float>(i, j) +
-                    cE.at<float>(i, j) * gradE.at<float>(i, j) +
-                    cW.at<float>(i, j) * gradW.at<float>(i, j)
+                int gN = static_cast<int>(std::abs(gradN));
+                int gS = static_cast<int>(std::abs(gradS));
+                int gE = static_cast<int>(std::abs(gradE));
+                int gW = static_cast<int>(std::abs(gradW));
+                
+                gN = std::min(gN, lutSize - 1);
+                gS = std::min(gS, lutSize - 1);
+                gE = std::min(gE, lutSize - 1);
+                gW = std::min(gW, lutSize - 1);
+                
+                float cN = diffusionLUT[gN];
+                float cS = diffusionLUT[gS];
+                float cE = diffusionLUT[gE];
+                float cW = diffusionLUT[gW];
+                
+                float delta = gamma * (
+                    cN * gradN +
+                    cS * gradS +
+                    cE * gradE +
+                    cW * gradW
                 );
                 
-                next.at<float>(i, j) = current.at<float>(i, j) + delta;
+                float newValue = center + delta;
+                nextRow[j] = std::max(minValue, std::min(maxValue, newValue));
             }
+            
+            nextRow += cols;
         }
         
-        current = next.clone();
+        std::swap(current, next);
+        
+        cv::copyMakeBorder(current, paddedImage, 1, 1, 1, 1, cv::BORDER_REFLECT);
     }
     
     current.convertTo(m_gaussianImage, CV_8U);
