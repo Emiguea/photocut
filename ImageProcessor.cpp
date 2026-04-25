@@ -7,6 +7,13 @@ ImageProcessor::ImageProcessor()
     : m_gaussianKernelSize(5)
     , m_markerThreshold(50)
     , m_mergeThreshold(20.0)
+    , m_smoothingMethod(SmoothingMethod::Gaussian)
+    , m_bilateralDiameter(9)
+    , m_bilateralSigmaColor(75.0)
+    , m_bilateralSigmaSpace(75.0)
+    , m_anisotropicDiffusionIterations(20)
+    , m_anisotropicDiffusionKappa(30.0)
+    , m_anisotropicDiffusionGamma(0.25)
 {
 }
 
@@ -35,7 +42,21 @@ void ImageProcessor::ProcessImage()
         return;
     }
 
-    GaussianFilter();
+    switch (m_smoothingMethod)
+    {
+        case SmoothingMethod::Gaussian:
+            GaussianFilter();
+            break;
+        case SmoothingMethod::Bilateral:
+            BilateralFilter();
+            break;
+        case SmoothingMethod::AnisotropicDiffusion:
+            AnisotropicDiffusionFilter();
+            break;
+        default:
+            GaussianFilter();
+            break;
+    }
     ComputeGradient();
     ExtractMarkers();
     WatershedSegmentation();
@@ -52,6 +73,94 @@ void ImageProcessor::GaussianFilter()
     }
     
     cv::GaussianBlur(m_grayImage, m_gaussianImage, cv::Size(kernelSize, kernelSize), 0, 0);
+}
+
+void ImageProcessor::BilateralFilter()
+{
+    cv::bilateralFilter(m_grayImage, m_gaussianImage, m_bilateralDiameter, m_bilateralSigmaColor, m_bilateralSigmaSpace);
+}
+
+void ImageProcessor::AnisotropicDiffusionFilter()
+{
+    cv::Mat grayFloat;
+    m_grayImage.convertTo(grayFloat, CV_32F);
+    
+    cv::Mat current = grayFloat.clone();
+    cv::Mat next = current.clone();
+    
+    for (int iter = 0; iter < m_anisotropicDiffusionIterations; iter++)
+    {
+        cv::Mat gradN, gradS, gradE, gradW;
+        cv::Mat cN, cS, cE, cW;
+        
+        int rows = current.rows;
+        int cols = current.cols;
+        
+        gradN.create(rows, cols, CV_32F);
+        gradS.create(rows, cols, CV_32F);
+        gradE.create(rows, cols, CV_32F);
+        gradW.create(rows, cols, CV_32F);
+        
+        cN.create(rows, cols, CV_32F);
+        cS.create(rows, cols, CV_32F);
+        cE.create(rows, cols, CV_32F);
+        cW.create(rows, cols, CV_32F);
+        
+        for (int i = 0; i < rows; i++)
+        {
+            for (int j = 0; j < cols; j++)
+            {
+                float center = current.at<float>(i, j);
+                
+                float north = (i > 0) ? current.at<float>(i - 1, j) : center;
+                float south = (i < rows - 1) ? current.at<float>(i + 1, j) : center;
+                float east = (j < cols - 1) ? current.at<float>(i, j + 1) : center;
+                float west = (j > 0) ? current.at<float>(i, j - 1) : center;
+                
+                gradN.at<float>(i, j) = north - center;
+                gradS.at<float>(i, j) = south - center;
+                gradE.at<float>(i, j) = east - center;
+                gradW.at<float>(i, j) = west - center;
+            }
+        }
+        
+        double kappa2 = m_anisotropicDiffusionKappa * m_anisotropicDiffusionKappa;
+        
+        for (int i = 0; i < rows; i++)
+        {
+            for (int j = 0; j < cols; j++)
+            {
+                float gN = std::abs(gradN.at<float>(i, j));
+                float gS = std::abs(gradS.at<float>(i, j));
+                float gE = std::abs(gradE.at<float>(i, j));
+                float gW = std::abs(gradW.at<float>(i, j));
+                
+                cN.at<float>(i, j) = std::exp(-(gN * gN) / kappa2);
+                cS.at<float>(i, j) = std::exp(-(gS * gS) / kappa2);
+                cE.at<float>(i, j) = std::exp(-(gE * gE) / kappa2);
+                cW.at<float>(i, j) = std::exp(-(gW * gW) / kappa2);
+            }
+        }
+        
+        for (int i = 0; i < rows; i++)
+        {
+            for (int j = 0; j < cols; j++)
+            {
+                float delta = m_anisotropicDiffusionGamma * (
+                    cN.at<float>(i, j) * gradN.at<float>(i, j) +
+                    cS.at<float>(i, j) * gradS.at<float>(i, j) +
+                    cE.at<float>(i, j) * gradE.at<float>(i, j) +
+                    cW.at<float>(i, j) * gradW.at<float>(i, j)
+                );
+                
+                next.at<float>(i, j) = current.at<float>(i, j) + delta;
+            }
+        }
+        
+        current = next.clone();
+    }
+    
+    current.convertTo(m_gaussianImage, CV_8U);
 }
 
 void ImageProcessor::ComputeGradient()
